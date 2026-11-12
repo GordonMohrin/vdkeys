@@ -1,0 +1,3 @@
+# Static C runtime: vdkeys.exe then doesn't need VCRUNTIME140.dll.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
