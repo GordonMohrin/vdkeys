@@ -11,6 +11,10 @@ synthetic keystrokes.
 - [ ] **Creating desktops:** With 3 desktops, Win+5 → desktops 4 and 5 are created.
       With “Automatically create missing desktops” unchecked, nothing happens.
 - [ ] **Win+Ctrl+Arrow** and **Task View** (Win+Tab): tray number follows.
+- [ ] **Tray menu:** Left-click the icon → all desktops (“Desktop N” or “N: Name”), the current one
+      checked, then Settings…; pick another desktop → it switches and the tray number follows.
+      Right-click → the same desktops above the usual menu items. Enter on the focused icon
+      (Win+B, arrow keys) opens the left-click menu.
 - [ ] **Tooltip:** Rename a desktop in Task View → tooltip “Desktop N – Name”.
 - [ ] **Move and follow:** Editor active, Win+Shift+2 → the editor moves to desktop 2 and you follow it.
 - [ ] **Move without switching:** Win+Alt+3 → editor disappears, you stay on the current desktop,

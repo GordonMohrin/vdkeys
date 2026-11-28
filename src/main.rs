@@ -53,6 +53,8 @@ const CMD_SETTINGS: usize = 10;
 const CMD_AUTOSTART: usize = 11;
 const CMD_OPEN_CONFIG: usize = 12;
 const CMD_RELOAD: usize = 13;
+/// Tray menu: CMD_DESKTOP + index switches to that desktop.
+const CMD_DESKTOP: usize = 1000;
 
 /// Retries NIM_ADD in case the taskbar wasn't ready yet at startup.
 const TIMER_TRAY_RETRY: usize = 1;
@@ -278,14 +280,12 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         }
         WM_APP_TRAY => {
             // NOTIFYICON_VERSION_4: event in the LOWORD of lParam, position in wParam.
-            match (lparam.0 & 0xFFFF) as u32 {
-                WM_CONTEXTMENU => {
-                    let x = (wparam.0 & 0xFFFF) as i16 as i32;
-                    let y = ((wparam.0 >> 16) & 0xFFFF) as i16 as i32;
-                    show_menu(hwnd, x, y);
-                }
-                NIN_SELECT | NIN_KEYSELECT => open_settings(),
-                _ => {}
+            let event = (lparam.0 & 0xFFFF) as u32;
+            if matches!(event, WM_CONTEXTMENU | NIN_SELECT | NIN_KEYSELECT) {
+                let x = (wparam.0 & 0xFFFF) as i16 as i32;
+                let y = ((wparam.0 >> 16) & 0xFFFF) as i16 as i32;
+                // Left click: desktops and Settings only; right click: everything.
+                show_menu(hwnd, x, y, event == WM_CONTEXTMENU);
             }
             LRESULT(0)
         }
@@ -365,17 +365,39 @@ fn open_settings() {
     settings::open(&cfg, apply_config);
 }
 
-fn show_menu(hwnd: HWND, x: i32, y: i32) {
+/// Menu text for desktop `number` (1-based): “Desktop 2” or “3: Work”.
+fn desktop_label(number: usize, name: &str) -> String {
+    // & marks the mnemonic in menus, a literal one is written as &&.
+    let name = name.trim().replace('&', "&&");
+    let number = if number <= 9 { format!("&{number}") } else { number.to_string() };
+    if name.is_empty() { format!("Desktop {number}") } else { format!("{number}: {name}") }
+}
+
+/// Tray menu: the desktops, then Settings; with `full` also the other commands.
+fn show_menu(hwnd: HWND, x: i32, y: i32, full: bool) {
+    let (current, desktops) = {
+        let st = STATUS.lock().unwrap_or_else(|p| p.into_inner());
+        (st.number as usize, st.desktops.clone())
+    };
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
-        let autostart_flag = if autostart::is_enabled() { MF_CHECKED } else { MF_STRING };
+        for (i, name) in desktops.iter().enumerate() {
+            let flags = if i + 1 == current { MF_STRING | MF_CHECKED } else { MF_STRING };
+            let _ = AppendMenuW(menu, flags, CMD_DESKTOP + i, &HSTRING::from(desktop_label(i + 1, name)));
+        }
+        if !desktops.is_empty() {
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        }
         let _ = AppendMenuW(menu, MF_STRING, CMD_SETTINGS, w!("&Settings…"));
-        let _ = AppendMenuW(menu, MF_STRING | autostart_flag, CMD_AUTOSTART, w!("Start with &Windows"));
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(menu, MF_STRING, CMD_OPEN_CONFIG, w!("&Open config file"));
-        let _ = AppendMenuW(menu, MF_STRING, CMD_RELOAD, w!("&Reload config"));
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(menu, MF_STRING, CMD_EXIT, w!("E&xit"));
+        if full {
+            let autostart_flag = if autostart::is_enabled() { MF_CHECKED } else { MF_STRING };
+            let _ = AppendMenuW(menu, MF_STRING | autostart_flag, CMD_AUTOSTART, w!("Start with &Windows"));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(menu, MF_STRING, CMD_OPEN_CONFIG, w!("&Open config file"));
+            let _ = AppendMenuW(menu, MF_STRING, CMD_RELOAD, w!("&Reload config"));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(menu, MF_STRING, CMD_EXIT, w!("E&xit"));
+        }
         let _ = SetMenuDefaultItem(menu, CMD_SETTINGS as u32, 0);
         // Without SetForegroundWindow the menu doesn't close when clicking elsewhere.
         let _ = SetForegroundWindow(hwnd);
@@ -399,7 +421,26 @@ fn show_menu(hwnd: HWND, x: i32, y: i32) {
             CMD_EXIT => {
                 let _ = DestroyWindow(hwnd);
             }
+            cmd if cmd >= CMD_DESKTOP && cmd - CMD_DESKTOP < desktops.len() => {
+                let index = (cmd - CMD_DESKTOP) as u32;
+                if index + 1 != current as u32 {
+                    send_worker(Msg::SwitchTo(index));
+                }
+            }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn desktop_labels() {
+        assert_eq!(desktop_label(1, ""), "Desktop &1");
+        assert_eq!(desktop_label(3, " Work "), "&3: Work");
+        assert_eq!(desktop_label(10, ""), "Desktop 10");
+        assert_eq!(desktop_label(2, "R&D"), "&2: R&&D");
     }
 }

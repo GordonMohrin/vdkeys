@@ -10,7 +10,8 @@ installation, no admin rights. The tray icon shows the number of the current des
 | Win+Alt+1 … 0 | move active window without switching |
 | Win+Shift+P | pin/unpin active window on all desktops |
 
-All hotkeys can be changed in the app (left-click the tray icon). The Windows shortcuts they
+Clicking the tray icon lists all desktops (the current one checked); pick one to switch to it.
+All hotkeys can be changed in the app (tray icon → **Settings…**). The Windows shortcuts they
 override (Win+number launches taskbar apps) work again as soon as vdkeys exits.
 
 ## Installation

@@ -30,6 +30,8 @@ pub const WM_APP_STATUS: u32 = WM_APP + 1;
 #[derive(Clone, Debug)]
 pub enum Msg {
     Action(Action),
+    /// Switch to an existing desktop by index (0-based), never creates one.
+    SwitchTo(u32),
     /// New value of the “create missing desktops” setting.
     SetAutoCreate(bool),
     /// Query the display again (e.g. after an Explorer restart).
@@ -48,11 +50,14 @@ pub struct Status {
     /// Current desktop number (1-based), 0 = not known yet.
     pub number: u32,
     pub name: String,
+    /// Names of all desktops in order (empty string = unnamed).
+    pub desktops: Vec<String>,
     /// Error message for a tray balloon; the window takes it out.
     pub error: Option<String>,
 }
 
-pub static STATUS: Mutex<Status> = Mutex::new(Status { number: 0, name: String::new(), error: None });
+pub static STATUS: Mutex<Status> =
+    Mutex::new(Status { number: 0, name: String::new(), desktops: Vec::new(), error: None });
 
 /// Store an error for a tray balloon and notify the window.
 pub fn report_error(notify: isize, text: String) {
@@ -117,6 +122,7 @@ fn run(rx: Receiver<Msg>, events_tx: Sender<Msg>, notify: isize) {
             Msg::Action(Action::MoveFollow(n)) => worker.move_window(n, true),
             Msg::Action(Action::Move(n)) => worker.move_window(n, false),
             Msg::Action(Action::TogglePin) => worker.toggle_pin(),
+            Msg::SwitchTo(index) => worker.switch_to(index),
             Msg::SetAutoCreate(on) => worker.auto_create = on,
             Msg::Event(DesktopEvent::WindowChanged(_)) => {}
             Msg::Event(_) | Msg::Refresh => worker.refresh(),
@@ -130,7 +136,7 @@ struct Worker {
     notify: isize,
     auto_create: bool,
     /// Last reported display, to skip duplicate updates.
-    shown: Option<(u32, String)>,
+    shown: Option<(u32, Vec<String>)>,
     /// Delay until the next automatic query after an error.
     retry_in: Option<Duration>,
     /// Already reported since the last success: don't show further errors again.
@@ -140,6 +146,19 @@ struct Worker {
 impl Worker {
     fn switch(&mut self, number: u32) {
         let Some(index) = self.ensure_desktop(number) else { return };
+        if self.retry("Switch desktop", || winvd::switch_desktop(index)).is_some() {
+            self.refresh();
+        }
+    }
+
+    /// From the tray menu: the desktop may have been removed in the meantime.
+    fn switch_to(&mut self, index: u32) {
+        let exists = self.retry("Count desktops", winvd::get_desktop_count).is_some_and(|n| index < n);
+        if !exists {
+            info!("Desktop {} no longer exists", index + 1);
+            self.refresh();
+            return;
+        }
         if self.retry("Switch desktop", || winvd::switch_desktop(index)).is_some() {
             self.refresh();
         }
@@ -212,9 +231,10 @@ impl Worker {
     }
 
     fn refresh(&mut self) {
-        let Some((index, name)) = self.retry("Query desktop", || {
-            let d = winvd::get_current_desktop()?;
-            Ok((d.get_index()?, d.get_name()?))
+        let Some((index, names)) = self.retry("Query desktop", || {
+            let index = winvd::get_current_desktop()?.get_index()?;
+            let names = winvd::get_desktops()?.iter().map(|d| d.get_name()).collect::<winvd::Result<_>>()?;
+            Ok((index, names))
         }) else {
             // Backoff 1 s, 2 s, 4 s … at most 10 s.
             let next = self.retry_in.map_or(Duration::from_secs(1), |d| (d * 2).min(Duration::from_secs(10)));
@@ -223,14 +243,15 @@ impl Worker {
         };
         self.retry_in = None;
         self.failing = false;
-        let shown = (index + 1, name);
+        let shown = (index + 1, names);
         if self.shown.as_ref() == Some(&shown) {
             return;
         }
         {
             let mut st = STATUS.lock().unwrap_or_else(|p| p.into_inner());
             st.number = shown.0;
-            st.name = shown.1.clone();
+            st.name = shown.1.get(index as usize).cloned().unwrap_or_default();
+            st.desktops = shown.1.clone();
         }
         self.shown = Some(shown);
         post(self.notify);
