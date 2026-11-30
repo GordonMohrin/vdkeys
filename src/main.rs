@@ -2,6 +2,7 @@
 
 mod autostart;
 mod config;
+mod crash;
 mod hook;
 mod hotkey;
 mod icon;
@@ -33,8 +34,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PBT_APMRESUMEAUTOMATIC, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
     SW_SHOWNORMAL, SetForegroundWindow, SetMenuDefaultItem, SetTimer, TPM_RETURNCMD, TPM_RIGHTBUTTON,
     TrackPopupMenu, TranslateMessage, WINDOW_EX_STYLE, WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE,
-    WM_NULL, WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_OVERLAPPED,
-    WTS_SESSION_UNLOCK,
+    WM_ENDSESSION, WM_NULL, WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW,
+    WS_OVERLAPPED, WTS_SESSION_UNLOCK,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -53,6 +54,7 @@ const CMD_SETTINGS: usize = 10;
 const CMD_AUTOSTART: usize = 11;
 const CMD_OPEN_CONFIG: usize = 12;
 const CMD_RELOAD: usize = 13;
+const CMD_OPEN_LOG_FOLDER: usize = 14;
 /// Tray menu: CMD_DESKTOP + index switches to that desktop.
 const CMD_DESKTOP: usize = 1000;
 
@@ -74,7 +76,7 @@ thread_local! {
 
 fn main() {
     log::init();
-    std::panic::set_hook(Box::new(|p| error!("Panic: {p}")));
+    crash::install();
 
     // Single instance: a second launch exits quietly. ACCESS_DENIED means
     // the object exists but belongs to another security context.
@@ -102,16 +104,18 @@ fn main() {
     };
     let _ = unsafe { InitCommonControlsEx(&icc) };
 
-    if let Err(e) = run() {
+    let previous = crash::check_previous_run();
+    if let Err(e) = run(previous) {
         error!("Startup failed: {e}");
     }
+    crash::clean_exit();
     if let Ok(m) = mutex {
         let _ = unsafe { CloseHandle(m) };
     }
     info!("Exiting");
 }
 
-fn run() -> windows::core::Result<()> {
+fn run(previous_crash: Option<String>) -> windows::core::Result<()> {
     let hwnd = create_window()?;
     let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
     WM_TASKBAR_CREATED.store(taskbar_created, Ordering::Relaxed);
@@ -136,6 +140,10 @@ fn run() -> windows::core::Result<()> {
             Config::default()
         }
     };
+
+    if let Some(text) = previous_crash {
+        worker::report_error(hwnd.0 as isize, text);
+    }
 
     let (tx, worker) = worker::spawn(hwnd);
     WORKER.with(|w| *w.borrow_mut() = Some(tx.clone()));
@@ -325,6 +333,14 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             with_tray(|t| t.rerender());
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
+        WM_ENDSESSION => {
+            // Windows ends the process after this without WM_DESTROY.
+            if wparam.0 != 0 {
+                info!("Windows is shutting down or signing out");
+                crash::clean_exit();
+            }
+            LRESULT(0)
+        }
         WM_DESTROY => {
             with_tray(|t| t.remove());
             let _ = unsafe { WTSUnRegisterSessionNotification(hwnd) };
@@ -395,6 +411,7 @@ fn show_menu(hwnd: HWND, x: i32, y: i32, full: bool) {
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(menu, MF_STRING, CMD_OPEN_CONFIG, w!("&Open config file"));
             let _ = AppendMenuW(menu, MF_STRING, CMD_RELOAD, w!("&Reload config"));
+            let _ = AppendMenuW(menu, MF_STRING, CMD_OPEN_LOG_FOLDER, w!("Open &log folder"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(menu, MF_STRING, CMD_EXIT, w!("E&xit"));
         }
@@ -418,6 +435,12 @@ fn show_menu(hwnd: HWND, x: i32, y: i32, full: bool) {
             }
             CMD_OPEN_CONFIG => open_config_file(hwnd),
             CMD_RELOAD => reload_config(hwnd),
+            CMD_OPEN_LOG_FOLDER => {
+                if let Some(dir) = crash::dir() {
+                    let dir = HSTRING::from(dir.as_os_str());
+                    ShellExecuteW(hwnd, w!("open"), &dir, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+                }
+            }
             CMD_EXIT => {
                 let _ = DestroyWindow(hwnd);
             }

@@ -28,6 +28,8 @@ synthetic keystrokes.
       (same for Ctrl+Esc, Ctrl+Shift+Esc, Alt+Esc: reserved by Windows, can't be assigned).
 - [ ] **Config file:** Open config file, break an entry, Reload config →
       a warning balloon appears and the other hotkeys keep working.
+- [ ] **Crash report:** Kill vdkeys in Task Manager, start it again → balloon “stopped unexpectedly”,
+      `crash-*.txt` in the log folder (tray menu → Open log folder). Exit normally and start again → no new report.
 - [ ] **After exit:** Win+1 opens the first taskbar app again.
 - [ ] **Explorer restart:** Task Manager → Windows Explorer → Restart → icon reappears
       with the correct number, hotkeys keep working.

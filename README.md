@@ -22,7 +22,9 @@ override (Win+number launches taskbar apps) work again as soon as vdkeys exits.
 
 Requires Windows 11 build 26100.2605 or later (tested on 26200).
 Config file: `%APPDATA%\vdkeys\config.toml` (commented, can also be edited by hand),
-log: `%LOCALAPPDATA%\vdkeys\vdkeys.log`.
+log and crash reports: `%LOCALAPPDATA%\vdkeys\` (tray menu → **Open log folder**).
+If vdkeys crashed or was killed, it says so on the next start and leaves a `crash-*.txt`;
+please attach it to an issue.
 
 ## Limitations
 
