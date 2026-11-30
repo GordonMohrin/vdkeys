@@ -3,6 +3,11 @@
 Virtual desktop hotkeys for Windows 11. A small tray tool: a single `vdkeys.exe`, no
 installation, no admin rights. The tray icon shows the number of the current desktop.
 
+![vdkeys demo: switching desktops and moving windows with Win+number](docs/demo.gif)
+
+<sub>Animated illustration with sample windows ([MP4](docs/demo.mp4), made by
+[docs/make_demo.py](docs/make_demo.py)).</sub>
+
 | Hotkey | Action |
 |---|---|
 | Win+1 … Win+9, Win+0 | switch to desktop 1 … 10 (missing ones are created) |
@@ -13,6 +18,8 @@ installation, no admin rights. The tray icon shows the number of the current des
 Clicking the tray icon lists all desktops (the current one checked); pick one to switch to it.
 All hotkeys can be changed in the app (tray icon → **Settings…**). The Windows shortcuts they
 override (Win+number launches taskbar apps) work again as soon as vdkeys exits.
+
+<img src="docs/settings.png" alt="vdkeys settings window" width="440">
 
 ## Installation
 
